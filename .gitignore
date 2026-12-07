@@ -1,0 +1,13 @@
+**/bin/
+**/obj/
+**/.vs/
+**/node_modules/
+**/TestResults/
+
+*.db
+*.db-shm
+*.db-wal
+
+Day1/Task2/QuotesApi/body.json
+Day1/Task2/QuotesApi/bad.json
+
