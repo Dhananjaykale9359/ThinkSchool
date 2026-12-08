@@ -11,3 +11,11 @@
 Day1/Task2/QuotesApi/body.json
 Day1/Task2/QuotesApi/bad.json
 
+
+**/bin/
+**/obj/
+**/*.db
+
+**/bin/
+**/obj/
+**/*.db
