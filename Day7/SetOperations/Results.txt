@@ -1,0 +1,55 @@
+
+==============================================================
+             DAY 7 - SQL SET OPERATIONS
+==============================================================
+
+EXERCISE 1: Table 1 EXCEPT Table 2
+  Table 1: Authors with Quotes
+  Table 2: Authors with Tagged Quotes
+  Expected: Authors who have quotes but no tags
+  Operator: EXCEPT
+====================================================================================================
++------------+
+| AuthorName |
++------------+
+| Steve Jobs |
++------------+
+  Rows returned : 1
+  Status        : SUCCESS
+
+EXERCISE 2: Table 1 INTERSECT Table 2
+  Table 1: Authors with Classic Tags
+  Table 2: Authors with Modern Tags
+  Expected: Authors appearing in both sets
+  Operator: INTERSECT
+====================================================================================================
++----------------------+
+| AuthorName           |
++----------------------+
+| A. P. J. Abdul Kalam |
++----------------------+
+  Rows returned : 1
+  Status        : SUCCESS
+
+EXERCISE 3: Table 1 UNION Table 2
+  Table 1: Classic Category Tags
+  Table 2: Modern Category Tags
+  Expected: Combined distinct tag list
+  Operator: UNION
+====================================================================================================
++------------+
+| TagName    |
++------------+
+| Innovation |
+| Leadership |
+| Motivation |
+| Technology |
+| Wisdom     |
++------------+
+  Rows returned : 5
+  Status        : SUCCESS
+
+==============================================================
+  COMPLETED: 3 EXERCISES
+  STATUS   : ALL QUERIES EXECUTED SUCCESSFULLY
+==============================================================
