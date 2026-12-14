@@ -18,23 +18,8 @@ namespace OrderRefactoring_1.Services
         private const decimal FreeShippingLimit = 2000m;
         private const decimal MaximumOrderAmount = 1000000m;
 
-        // Constructor for existing unit tests
-        public OrderService(
-            IOrderRepository repository,
-            ILogger<OrderService> logger)
-            : this(
-                repository,
-                logger,
-                new IDiscountStrategy[]
-                {
-                    new Save10DiscountStrategy(),
-                    new Save5DiscountStrategy(),
-                    new WelcomeDiscountStrategy()
-                })
-        {
-        }
-
-        // Constructor for dependency injection
+        // Discount strategies are supplied by DI; register new
+        // IDiscountStrategy implementations in Program.cs.
         public OrderService(
             IOrderRepository repository,
             ILogger<OrderService> logger,
@@ -194,7 +179,10 @@ namespace OrderRefactoring_1.Services
                 var coupon = request.CouponCode.Trim().ToUpperInvariant();
                 var discountStrategy = _discountStrategies
                     .FirstOrDefault(strategy =>
-                        strategy.CouponCode == coupon);
+                        string.Equals(
+                            strategy.CouponCode,
+                            coupon,
+                            StringComparison.OrdinalIgnoreCase));
 
                 if (discountStrategy == null)
                 {

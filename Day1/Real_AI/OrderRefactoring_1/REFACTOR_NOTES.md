@@ -133,8 +133,8 @@
 - Debugging and understanding failures became more difficult.
 
 **Intended Fix:**
-- Handle expected exceptions with specific catch blocks.
-- Configure centralized exception handling using ProblemDetails.
+- Handle expected exceptions with specific catch blocks in `OrderController` (`ArgumentException` → 400, `KeyNotFoundException` → 404, `InvalidOperationException` → 400).
+- Future work: centralized exception handling using ProblemDetails is not implemented yet. Unexpected exceptions currently use the default ASP.NET Core behavior.
 
 ---
 
@@ -300,29 +300,55 @@ The application follows a layered architecture to separate responsibilities and 
 
 ---
 
+# Discount Strategy Pattern
+
+**Why:** The original controller calculated coupons with an `if / else if` chain (`SAVE10`, `SAVE5`, `WELCOME`). Every new coupon meant editing the main order method, and the rules could not be tested on their own.
+
+**`IDiscountStrategy`:** The common contract for every discount rule. It exposes the `CouponCode` it handles and `CalculateDiscount(subTotal, customerCurrentBalance)`.
+
+**Individual strategies** (`Services/Discounts/`):
+- `Save10DiscountStrategy`: 10% of the subtotal.
+- `Save5DiscountStrategy`: 5% of the subtotal.
+- `WelcomeDiscountStrategy`: a flat 100 discount, only when the customer's current balance is 0.
+
+**Dependency injection:** Each strategy is registered in `Program.cs` as `IDiscountStrategy`. `OrderService` receives them all as `IEnumerable<IDiscountStrategy>` and never creates one with `new`. It trims the coupon, matches it case-insensitively against `CouponCode`, and adds a warning instead of a discount when no strategy matches. The total discount is capped between 0 and the subtotal.
+
+**Adding a new discount:** Create a new class that implements `IDiscountStrategy` and register it in `Program.cs`. `OrderService` does not change.
+
+**Verification:** Unit tests cover each coupon, mixed case and whitespace, unknown coupons and the WELCOME positive-balance case. An integration test sends `SAVE10` through the real DI container to prove the registrations work.
+
+---
+
 # Testing Status
 
-The following tests are planned for validating the refactored application.
+Latest run of `dotnet test` on `OrderRefactoring_1.Tests`: **14 tests passed, 0 failed, 0 skipped.**
 
 | Test Type | Test Scenario | Status |
 |---|---|---|
-| Unit Test 1 | Verify successful order creation with valid customer and products | Pending |
-| Unit Test 2 | Verify validation when the requested product quantity exceeds available stock | Pending |
-| Unit Test 3 | Verify validation when the customer exceeds the available credit limit | Pending |
-| Integration Test 1 | Verify the POST `/api/orders` endpoint using WebApplicationFactory | Pending |
+| Unit | Successful order creation with valid customer and products | Passed |
+| Unit (4 cases) | SAVE10, ` save10 ` (mixed case and whitespace), SAVE5 and WELCOME apply the correct discount | Passed |
+| Unit | WELCOME gives no discount when the customer's balance is positive | Passed |
+| Unit | Unknown coupon gives no discount and adds a warning to the message | Passed |
+| Unit | Quantity above available stock is rejected | Passed |
+| Unit | Order above available customer credit is rejected | Passed |
+| Unit | Negative quantity is rejected with `ArgumentException` and the order is not saved | Passed |
+| Unit | Zero quantity is rejected with `ArgumentException` and the order is not saved | Passed |
+| Unit | Invalid product ID is rejected with `ArgumentException` and the order is not saved | Passed |
+| Integration | POST `/api/orders` with a valid request returns 200 through `WebApplicationFactory` | Passed |
+| Integration | POST `/api/orders` with `SAVE10` applies a 10% discount through the real `Program.cs` DI registrations | Passed |
 
 ### Application Verification
 
 - Application build: Successful.
-- Application startup: Successful.
-- Database connection: Verified through EF Core queries.
-- Development seed data: Executed.
-- API endpoint tests: Pending.
-- Automated test execution: Pending.
+- Application startup: Successful (the integration tests start the real application).
+- Database connection: Verified by the integration tests against a temporary SQLite database.
+- Development seed data: Executed during integration test startup.
+- API endpoint tests: Passed.
+- Automated test execution: 14 passed, 0 failed, 0 skipped.
 
 ### Conclusion
 
-The refactored application now has a clear separation of responsibilities and uses dependency injection, asynchronous database operations, cancellation support, and typed responses.
+The refactored application now has a clear separation of responsibilities and uses dependency injection, asynchronous database operations, cancellation support, typed responses, and the Strategy Pattern for discounts.
 
-The application starts successfully. Automated unit and integration tests still need to be implemented and executed to confirm the complete refactoring.
+Unit and integration tests confirm the order workflow, validation rules, discount strategies and DI registrations. Centralized ProblemDetails exception handling remains future work.
 

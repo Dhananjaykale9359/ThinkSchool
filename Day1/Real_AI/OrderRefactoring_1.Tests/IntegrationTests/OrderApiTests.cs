@@ -43,6 +43,39 @@ public class OrderApiTests : IClassFixture<OrderApiFactory>
         Assert.Equal(1, result.CustomerId);
         Assert.Equal(2, result.ItemCount);
     }
+
+    // Uses the real Program.cs DI container, so this fails if the
+    // SAVE10 IDiscountStrategy registration is removed.
+    [Fact]
+    public async Task PostOrder_Save10Coupon_AppliesDiscountFromRegisteredStrategy()
+    {
+        var request = new CreateOrderRequest
+        {
+            CustomerId = 1,
+            ShippingAddress = "Pune, Maharashtra",
+            CouponCode = "SAVE10",
+            Items = new List<CreateOrderLine>
+            {
+                new() { ProductId = 1, Quantity = 2 }
+            }
+        };
+
+        var response = await _client.PostAsJsonAsync(
+            "/api/orders", request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var result = await response.Content
+            .ReadFromJsonAsync<CreateOrderResponse>();
+
+        Assert.NotNull(result);
+        Assert.True(result.Success);
+        Assert.Equal("Order created successfully.", result.Message);
+        Assert.Equal(100000m, result.SubTotal);
+        Assert.Equal(result.SubTotal * 0.10m, result.Discount);
+        Assert.Equal(10000m, result.Discount);
+        Assert.Equal(106200m, result.GrandTotal);
+    }
 }
 
 public class OrderApiFactory : WebApplicationFactory<Program>
