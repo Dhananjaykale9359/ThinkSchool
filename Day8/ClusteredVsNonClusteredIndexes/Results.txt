@@ -1,0 +1,160 @@
+# Day 8 — Clustered vs Non-Clustered Indexes
+
+## 1. Environment
+
+- Database: ThinkSchoolDay8
+- Main table: dbo.SalesRecords
+- Total records: 100,000
+- SQL Server: Microsoft SQL Server 2025
+- Tools: SQL Server Management Studio (SSMS)
+- Measurement: SET STATISTICS IO ON and Actual Execution Plan
+
+## 2. Table Structure
+
+```sql
+CREATE TABLE dbo.SalesRecords
+(
+    RecordId INT NOT NULL,
+    CustomerId INT NOT NULL,
+    OrderDate DATE NOT NULL,
+    ProductName NVARCHAR(50) NOT NULL,
+    Amount DECIMAL(10,2) NOT NULL,
+    City NVARCHAR(50) NOT NULL,
+    [Status] VARCHAR(20) NOT NULL
+);
+```
+
+Generated and inserted 100,000 sample sales records.
+
+## 3. Clustered Index — RecordId
+
+### Index DDL
+
+```sql
+CREATE CLUSTERED INDEX CX_SalesRecords_RecordId
+ON dbo.SalesRecords (RecordId);
+```
+
+### Test query
+
+```sql
+SELECT *
+FROM dbo.SalesRecords
+WHERE RecordId BETWEEN 50000 AND 50020;
+```
+
+### Results
+
+**Before index:**
+- Rows returned: 21
+- Logical reads: 885
+- Execution plan: Table Scan (heap)
+
+**After index:**
+- Rows returned: 21
+- Logical reads: 3
+- Execution plan: Clustered Index Seek
+
+**Observation:** Logical reads decreased from 885 to 3, approximately a 99.66% reduction.
+
+## 4. Non-Clustered Index — CustomerId
+
+### Index DDL
+
+```sql
+CREATE NONCLUSTERED INDEX IX_SalesRecords_CustomerId
+ON dbo.SalesRecords (CustomerId);
+```
+
+### Test query
+
+```sql
+SELECT *
+FROM dbo.SalesRecords
+WHERE CustomerId = 424;
+```
+
+### Results
+
+**Before index:**
+- Rows returned: 100
+- Logical reads: 918
+- Execution plan: Clustered Index Scan
+
+**After index:**
+- Rows returned: 100
+- Logical reads: 918
+- Execution plan: Non-Clustered Index Seek, Key Lookup, Nested Loops
+
+**Observation:** SQL Server used the non-clustered index, but logical reads remained the same for this SELECT * query. The Key Lookup was needed to retrieve the remaining columns.
+
+## 5. Non-Clustered Index — OrderDate
+
+### Index DDL
+
+```sql
+CREATE NONCLUSTERED INDEX IX_SalesRecords_OrderDate
+ON dbo.SalesRecords (OrderDate);
+```
+
+### Test query
+
+```sql
+SELECT *
+FROM dbo.SalesRecords
+WHERE OrderDate = '2024-06-01';
+```
+
+### Results
+
+**Before index:**
+- Rows returned: 274
+- Logical reads: 918
+- Execution plan: Clustered Index Scan
+
+**After index:**
+- Rows returned: 274
+- Logical reads: 7
+- Execution plan: Non-Clustered Index Seek
+
+**Observation:** Logical reads decreased from 918 to 7, approximately a 99.24% reduction.
+
+## 6. Write-Side Cost Experiment
+
+Compared inserting 10,000 rows into two equivalent test tables:
+
+- SalesRecords_HeapTest: no indexes.
+- SalesRecords_IndexedTest: one clustered index and two non-clustered indexes.
+
+### Heap table insertion
+
+- Rows inserted: 10,000
+- Target-table logical reads: 10,094
+- CPU time: 453 ms
+- Elapsed time: 1,292 ms
+
+### Indexed table insertion
+
+- Rows inserted: 10,000
+- Target-table logical reads: 3,265
+- Worktable logical reads: 20,277
+- CPU time: 454 ms
+- Elapsed time: 771 ms
+
+### Index maintenance verification
+
+The SQL Server index operational statistics showed:
+
+- CX_IndexedTest_RecordId: 10,000 leaf inserts
+- IX_IndexedTest_CustomerId: 10,000 leaf inserts
+- IX_IndexedTest_OrderDate: 10,000 leaf inserts
+
+**Write-side observation:** SQL Server maintained all three indexes during insertion, recording 10,000 leaf inserts per index. This adds index-maintenance work to writes. However, this particular test did not show a longer elapsed time for the indexed table, so no slower insert time is claimed.
+
+## 7. Final Conclusion
+
+Clustered and non-clustered indexes can significantly improve read performance when their indexed columns match query filters.
+
+The RecordId clustered index reduced logical reads from 885 to 3. The OrderDate non-clustered index reduced logical reads from 918 to 7. The CustomerId index was used, but its SELECT * query still required Key Lookups and showed no reduction in total logical reads.
+
+Indexes also require maintenance during insert, update, and delete operations. Therefore, indexes should be selected based on actual query patterns and workload measurements.
