@@ -1,0 +1,78 @@
+
+DAY 8 — COVERING INDEXES + INCLUDED COLUMNS
+============================================
+
+Database: ThinkSchoolDay8
+Table: dbo.SalesRecords
+Total Records: 100,000
+
+1. BEFORE CREATING THE COVERING INDEX
+--------------------------------------
+
+Query:
+SELECT *
+FROM dbo.SalesRecords
+WHERE CustomerId = 424;
+
+Existing Index:
+IX_SalesRecords_CustomerId
+
+Execution Plan:
+- Index Seek
+- Key Lookup
+- Nested Loops
+
+Scan Count: 1
+Logical Reads: 317
+
+Observation:
+SQL Server used the existing non-clustered index to find
+matching CustomerId records, but performed Key Lookups to
+retrieve the remaining columns.
+
+2. COVERING INDEX CREATED
+-------------------------
+
+CREATE NONCLUSTERED INDEX
+    IX_SalesRecords_CustomerId_Covering
+ON dbo.SalesRecords (CustomerId)
+INCLUDE (OrderDate, ProductName, Amount, City, Status);
+
+3. AFTER CREATING THE COVERING INDEX
+------------------------------------
+
+Query:
+SELECT *
+FROM dbo.SalesRecords
+WHERE CustomerId = 424;
+
+Execution Plan:
+- Index Seek using the covering index
+- Key Lookup eliminated
+
+Scan Count: 1
+Logical Reads: 4
+
+Observation:
+SQL Server retrieved the required columns directly from
+the covering index without performing a Key Lookup.
+
+4. PERFORMANCE COMPARISON
+-------------------------
+
+Before logical reads: 317
+After logical reads:  4
+
+Logical reads saved: 313
+Logical reads reduction: 98.74%
+
+5. CONCLUSION
+-------------
+
+The covering index with INCLUDE columns eliminated the
+Key Lookup from the execution plan and reduced logical
+reads from 317 to 4 for this query.
+
+This demonstrates how included columns can improve
+query performance by allowing SQL Server to retrieve
+all required data directly from a non-clustered index.
