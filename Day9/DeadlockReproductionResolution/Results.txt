@@ -1,0 +1,98 @@
+# DAY 9 – DEADLOCK REPRODUCTION AND RESOLUTION
+
+## 1. Database Setup
+
+**Database:** `ThinkSchoolDay9Deadlock`  
+**Table:** `dbo.DeadlockResources`
+
+### Original Table Data
+
+| ResourceId | ResourceName | Balance |
+|---:|---|---:|
+| 1 | Resource A | 1000 |
+| 2 | Resource B | 2000 |
+
+## 2. Deadlock Reproduction
+
+**Execution:** Two separate SSMS sessions were executed concurrently.
+
+**Session A:**
+1. Updated Resource A (+100).
+2. Held the lock on Resource A.
+3. Requested Resource B.
+4. Completed successfully and committed.
+
+**Session B:**
+1. Updated Resource B (+200).
+2. Held the lock on Resource B.
+3. Requested Resource A.
+4. Selected as the deadlock victim by SQL Server.
+
+**Observed Error:**
+`Msg 1205 – Transaction was deadlocked and chosen as the deadlock victim.`
+
+### Why the Deadlock Occurred
+
+Both sessions held a resource lock while waiting for the resource locked by the other session, creating a circular wait.
+
+## 3. Database State After Deadlock
+
+Session A committed both updates. Session B's transaction was rolled back.
+
+| ResourceId | ResourceName | Balance |
+|---:|---|---:|
+| 1 | Resource A | 1100 |
+| 2 | Resource B | 2100 |
+
+**Verification:** Session B's uncommitted updates were rolled back successfully.
+
+## 4. Deadlock Resolution
+
+Both session scripts were modified to acquire resources in the same order:
+
+1. Resource A (ResourceId = 1)
+2. Resource B (ResourceId = 2)
+
+### Corrected Test Results
+
+| Test | Session A | Session B |
+|---|---|---|
+| First resource | Resource A | Resource A |
+| Second resource | Resource B | Resource B |
+| Transaction status | Committed | Committed |
+| Deadlock error | No | No |
+
+Both sessions completed successfully without Error 1205.
+
+### Why the Fix Works
+
+Consistent lock ordering prevents circular waiting because both transactions acquire resources in the same sequence.
+
+## 5. Final Database State After Fix
+
+| ResourceId | ResourceName | Balance |
+|---:|---|---:|
+| 1 | Resource A | 1300 |
+| 2 | Resource B | 2300 |
+
+**Final verification:**
+- Resource A: 1000 + 100 + 200 = 1300
+- Resource B: 2000 + 100 + 200 = 2300
+- Both transactions committed successfully.
+
+## 6. Evidence Files
+
+**Deadlock Reproduction:**
+- `Deadlock_SessionA_Success.png`
+- `Deadlock_SessionB_Victim.png`
+- `Deadlock_FinalState_AfterReproduction.png`
+
+**Deadlock Resolution:**
+- `Fixed_SessionA.png`
+- `Fixed_SessionB.png`
+- `Fixed_FinalState.png`
+
+## 7. Conclusion
+
+Successfully reproduced a SQL Server deadlock using two concurrent transactions,
+observed Error 1205, verified victim transaction rollback, and resolved the deadlock by implementing consistent lock ordering.
