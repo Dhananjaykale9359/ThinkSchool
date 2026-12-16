@@ -1,0 +1,968 @@
+
+DAY 9 – RESULTS
+SQL SERVER TRANSACTION ISOLATION LEVELS AND READ ANOMALIES
+==========================================================
+
+1. TASK OBJECTIVE
+-----------------
+
+The objective of this task was to understand SQL Server transaction
+isolation levels and demonstrate how concurrent transactions can cause
+three common read anomalies:
+
+1. Dirty Read
+2. Non-Repeatable Read
+3. Phantom Read
+
+Each anomaly was tested in two independent SQL Server Management
+Studio (SSMS) query windows:
+
+- Session A
+- Session B
+
+For each anomaly, two experiments were performed:
+
+- Reproduction: Demonstrate the anomaly using a lower isolation level.
+- Prevention: Use the appropriate isolation level to prevent it.
+
+The experiments demonstrate the behavior of concurrent transactions,
+including uncommitted changes, committed updates, inserts, blocking,
+COMMIT, and ROLLBACK.
+
+----------------------------------------------------------
+2. DATABASE AND TABLE DETAILS
+----------------------------------------------------------
+
+Database: ThinkSchoolDay9
+Table: dbo.Employees
+SQL Server tool: SQL Server Management Studio (SSMS)
+
+The Setup.sql script creates the database and employee table,
+inserts five initial employee records, and creates an index.
+
+Table columns:
+
+- RecordId: INT IDENTITY, PRIMARY KEY
+- EmployeeName: VARCHAR(100)
+- Department: VARCHAR(50)
+- Salary: DECIMAL(10,2)
+
+Supporting index:
+
+    CREATE INDEX IX_Employees_Department_RecordId
+    ON dbo.Employees (Department, RecordId);
+
+Purpose of the index:
+
+The phantom-read experiment filters records by Department.
+
+The index starts with Department, supporting the department-based
+range query and helping SQL Server protect the relevant key range
+during the SERIALIZABLE experiment.
+
+Initial employee records:
+
+    RecordId  EmployeeName       Department    Salary
+    --------------------------------------------------
+    1         Amit Sharma        Engineering   60000.00
+    2         Priya Patil        Engineering   65000.00
+    3         Rahul Verma        HR            45000.00
+    4         Sneha Kulkarni     Finance       55000.00
+    5         Neha Joshi         Finance       58000.00
+
+----------------------------------------------------------
+3. EXPERIMENT 1 – DIRTY READ
+----------------------------------------------------------
+
+Objective:
+
+Demonstrate how one transaction can read another transaction's
+uncommitted changes.
+
+A. DIRTY READ REPRODUCTION
+--------------------------
+
+Isolation level:
+
+Session A: Default transaction isolation for the update.
+Session B: READ UNCOMMITTED.
+
+SESSION A – REPRODUCTION
+File:
+DirtyRead/Reproduction_SessionA.sql
+
+Query executed:
+
+    USE ThinkSchoolDay9;
+    GO
+
+    BEGIN TRANSACTION;
+
+    UPDATE dbo.Employees
+    SET Salary = 80000.00
+    WHERE RecordId = 1;
+
+    SELECT RecordId, EmployeeName, Salary
+    FROM dbo.Employees
+    WHERE RecordId = 1;
+
+Explanation:
+
+1. Session A starts a transaction.
+2. Amit Sharma's salary is changed from 60000.00 to 80000.00.
+3. The SELECT statement displays the modified salary.
+4. The transaction is deliberately left open.
+5. No COMMIT is executed yet.
+
+Observed result in Session A:
+
+    RecordId  EmployeeName   Salary
+    --------------------------------
+    1         Amit Sharma    80000.00
+
+Evidence:
+
+    Evidence/DirtyRead_SessionA.png
+
+SESSION B – REPRODUCTION
+File:
+DirtyRead/Reproduction_SessionB.sql
+
+Query executed:
+
+    USE ThinkSchoolDay9;
+    GO
+
+    SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+    GO
+
+    SELECT RecordId, EmployeeName, Salary
+    FROM dbo.Employees
+    WHERE RecordId = 1;
+    GO
+
+    SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+    GO
+
+Explanation:
+
+READ UNCOMMITTED allows Session B to read data modified by
+Session A even though Session A has not committed the transaction.
+
+Observed result in Session B:
+
+    RecordId  EmployeeName   Salary
+    --------------------------------
+    1         Amit Sharma    80000.00
+
+The important observation is that Session B reads 80000.00
+while Session A's transaction is still uncommitted.
+
+Evidence:
+
+    Evidence/DirtyRead_SessionB.png
+
+ROLLBACK IN SESSION A
+
+Query executed:
+
+    ROLLBACK TRANSACTION;
+    GO
+
+Verification query:
+
+    SELECT RecordId, EmployeeName, Salary
+    FROM dbo.Employees
+    WHERE RecordId = 1;
+
+Observed result after rollback:
+
+    RecordId  EmployeeName   Salary
+    --------------------------------
+    1         Amit Sharma    60000.00
+
+Explanation:
+
+Session A rolls back its update.
+
+The salary returns to its original committed value of 60000.00.
+
+Session B had already read 80000.00, but that value was never
+permanently saved.
+
+This confirms a DIRTY READ.
+
+Evidence:
+
+    Evidence/DirtyRead_AfterRollback.png
+
+
+B. DIRTY READ PREVENTION
+------------------------
+
+Isolation level:
+
+Session A: READ COMMITTED
+Session B: READ COMMITTED
+
+SESSION A – PREVENTION
+File:
+DirtyRead/Prevention_SessionA.sql
+
+Query executed:
+
+    USE ThinkSchoolDay9;
+    GO
+
+    SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+    GO
+
+    BEGIN TRANSACTION;
+
+    UPDATE dbo.Employees
+    SET Salary = 80000.00
+    WHERE RecordId = 1;
+
+    SELECT RecordId, EmployeeName, Salary
+    FROM dbo.Employees
+    WHERE RecordId = 1;
+
+Explanation:
+
+Session A updates the salary but keeps the transaction open.
+
+The updated value is not committed.
+
+Observed result in Session A:
+
+    RecordId  EmployeeName   Salary
+    --------------------------------
+    1         Amit Sharma    80000.00
+
+Evidence:
+
+    Evidence/DirtyRead_Prevention_SessionA.png
+
+SESSION B – PREVENTION
+File:
+DirtyRead/Prevention_SessionB.sql
+
+Query executed:
+
+    USE ThinkSchoolDay9;
+    GO
+
+    SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+    GO
+
+    SELECT RecordId, EmployeeName, Salary
+    FROM dbo.Employees
+    WHERE RecordId = 1;
+    GO
+
+Explanation:
+
+Session B attempts to read the employee record while Session A
+holds an exclusive lock on the updated row.
+
+The SELECT statement waits instead of reading the uncommitted
+salary.
+
+Then Session A executes:
+
+    ROLLBACK TRANSACTION;
+    GO
+
+After Session A rolls back, Session B resumes and reads the
+original committed salary.
+
+Observed result in Session B:
+
+    RecordId  EmployeeName   Salary
+    --------------------------------
+    1         Amit Sharma    60000.00
+
+Evidence:
+
+    Evidence/DirtyRead_Prevention_SessionB.png
+
+Conclusion:
+
+READ COMMITTED prevents dirty reads because a transaction cannot
+read another transaction's uncommitted changes.
+
+----------------------------------------------------------
+4. EXPERIMENT 2 – NON-REPEATABLE READ
+----------------------------------------------------------
+
+Objective:
+
+Demonstrate how the same row can return different values when
+another transaction updates and commits the row between two reads.
+
+A. NON-REPEATABLE READ REPRODUCTION
+-----------------------------------
+
+Isolation level:
+
+Session A: READ COMMITTED
+Session B: READ COMMITTED
+
+SESSION A – FIRST READ
+File:
+NonRepeatableRead/Reproduction_SessionA.sql
+
+Queries executed:
+
+    USE ThinkSchoolDay9;
+    GO
+
+    SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+    GO
+
+    BEGIN TRANSACTION;
+
+    SELECT RecordId, EmployeeName, Salary
+    FROM dbo.Employees
+    WHERE RecordId = 1;
+
+Explanation:
+
+Session A begins a transaction and reads Amit Sharma's salary.
+
+Observed first-read result:
+
+    RecordId  EmployeeName   Salary
+    --------------------------------
+    1         Amit Sharma    60000.00
+
+The transaction remains open.
+
+Evidence:
+
+    Evidence/NonRepeatableRead_SessionA_FirstRead.png
+
+SESSION B – UPDATE AND COMMIT
+File:
+NonRepeatableRead/Reproduction_SessionB.sql
+
+Queries executed:
+
+    USE ThinkSchoolDay9;
+    GO
+
+    SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+    GO
+
+    BEGIN TRANSACTION;
+
+    UPDATE dbo.Employees
+    SET Salary = 75000.00
+    WHERE RecordId = 1;
+
+    SELECT RecordId, EmployeeName, Salary
+    FROM dbo.Employees
+    WHERE RecordId = 1;
+
+    COMMIT TRANSACTION;
+
+Explanation:
+
+Session B updates Amit Sharma's salary to 75000.00.
+
+The transaction is committed successfully.
+
+Observed result in Session B:
+
+    RecordId  EmployeeName   Salary
+    --------------------------------
+    1         Amit Sharma    75000.00
+
+Evidence:
+
+    Evidence/NonRepeatableRead_SessionB_UpdateCommit.png
+
+SESSION A – SECOND READ
+
+Query executed:
+
+    SELECT RecordId, EmployeeName, Salary
+    FROM dbo.Employees
+    WHERE RecordId = 1;
+
+    COMMIT TRANSACTION;
+
+Observed second-read result:
+
+    RecordId  EmployeeName   Salary
+    --------------------------------
+    1         Amit Sharma    75000.00
+
+Evidence:
+
+    Evidence/NonRepeatableRead_SessionA_SecondRead.png
+
+Result comparison:
+
+    Session A – First read:   60000.00
+    Session B – Updated value: 75000.00
+    Session A – Second read:  75000.00
+
+Explanation:
+
+Under READ COMMITTED, shared locks used by a normal read are
+released when the statement completes.
+
+Therefore, Session B can update and commit the record between
+Session A's two SELECT statements.
+
+When Session A executes its second SELECT, it sees the newly
+committed salary of 75000.00.
+
+This confirms a NON-REPEATABLE READ.
+
+
+B. NON-REPEATABLE READ PREVENTION
+---------------------------------
+
+Isolation level:
+
+Session A: REPEATABLE READ
+Session B: READ COMMITTED
+
+SESSION A – FIRST READ
+File:
+NonRepeatableRead/Prevention_SessionA.sql
+
+Queries executed:
+
+    USE ThinkSchoolDay9;
+    GO
+
+    SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+    GO
+
+    BEGIN TRANSACTION;
+
+    SELECT RecordId, EmployeeName, Salary
+    FROM dbo.Employees
+    WHERE RecordId = 1;
+
+Observed first-read result:
+
+    RecordId  EmployeeName   Salary
+    --------------------------------
+    1         Amit Sharma    60000.00
+
+Explanation:
+
+REPEATABLE READ retains the shared lock on the row until
+Session A's transaction finishes.
+
+Evidence:
+
+    Evidence/NonRepeatableRead_Prevention_SessionA_FirstRead.png
+
+SESSION B – ATTEMPTED UPDATE
+File:
+NonRepeatableRead/Prevention_SessionB.sql
+
+Queries executed:
+
+    USE ThinkSchoolDay9;
+    GO
+
+    SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+    GO
+
+    BEGIN TRANSACTION;
+
+    UPDATE dbo.Employees
+    SET Salary = 75000.00
+    WHERE RecordId = 1;
+
+    SELECT RecordId, EmployeeName, Salary
+    FROM dbo.Employees
+    WHERE RecordId = 1;
+
+    COMMIT TRANSACTION;
+
+Explanation:
+
+Session B attempts to update the same employee record.
+
+The UPDATE blocks because Session A still holds the shared lock
+on the row.
+
+Evidence:
+
+    Evidence/NonRepeatableRead_Prevention_SessionB_UpdateCommit.png
+
+SESSION A – SECOND READ
+
+Query executed:
+
+    SELECT RecordId, EmployeeName, Salary
+    FROM dbo.Employees
+    WHERE RecordId = 1;
+
+Observed second-read result:
+
+    RecordId  EmployeeName   Salary
+    --------------------------------
+    1         Amit Sharma    60000.00
+
+Explanation:
+
+Session A reads the same salary again.
+
+The result remains 60000.00 because Session B has not yet been
+allowed to complete its update.
+
+Session A then executes:
+
+    COMMIT TRANSACTION;
+    GO
+
+After Session A commits, Session B resumes and completes its
+UPDATE and COMMIT.
+
+Evidence:
+
+    Evidence/NonRepeatableRead_Prevention_SessionA_SecondRead.png
+
+Conclusion:
+
+REPEATABLE READ prevents non-repeatable reads by retaining
+shared locks on previously read rows until the transaction ends.
+
+----------------------------------------------------------
+5. EXPERIMENT 3 – PHANTOM READ
+----------------------------------------------------------
+
+Objective:
+
+Demonstrate how a repeated range query can return additional
+rows when another transaction inserts and commits a matching row.
+
+The query filters employees belonging to the Engineering department.
+
+A. PHANTOM READ REPRODUCTION
+----------------------------
+
+Isolation level:
+
+Session A: READ COMMITTED
+Session B: READ COMMITTED
+
+SESSION A – FIRST RANGE READ
+File:
+PhantomRead/Reproduction_SessionA.sql
+
+Queries executed:
+
+    USE ThinkSchoolDay9;
+    GO
+
+    SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+    GO
+
+    BEGIN TRANSACTION;
+
+    SELECT RecordId, EmployeeName, Department, Salary
+    FROM dbo.Employees
+    WHERE Department = 'Engineering'
+    ORDER BY RecordId;
+
+Observed first-read result:
+
+    RecordId  EmployeeName   Department    Salary
+    ------------------------------------------------
+    1         Amit Sharma    Engineering   60000.00
+    2         Priya Patil    Engineering   65000.00
+
+Number of rows returned: 2
+
+Explanation:
+
+Session A reads all employees belonging to Engineering.
+
+The transaction remains open.
+
+Evidence:
+
+    Evidence/PhantomRead_SessionA_FirstRead.png
+
+SESSION B – INSERT AND COMMIT
+File:
+PhantomRead/Reproduction_SessionB.sql
+
+Queries executed:
+
+    USE ThinkSchoolDay9;
+    GO
+
+    SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+    GO
+
+    BEGIN TRANSACTION;
+
+    INSERT INTO dbo.Employees
+        (EmployeeName, Department, Salary)
+    VALUES
+        ('Karan Mehta', 'Engineering', 70000.00);
+
+    SELECT RecordId, EmployeeName, Department, Salary
+    FROM dbo.Employees
+    WHERE Department = 'Engineering'
+    ORDER BY RecordId;
+
+    COMMIT TRANSACTION;
+
+Explanation:
+
+Session B inserts a new employee named Karan Mehta into
+the Engineering department.
+
+The INSERT is committed.
+
+Observed result in Session B:
+
+Three Engineering employee records are returned:
+
+- Amit Sharma
+- Priya Patil
+- Karan Mehta
+
+Number of rows returned: 3
+
+Evidence:
+
+    Evidence/PhantomRead_SessionB_InsertCommit.png
+
+SESSION A – SECOND RANGE READ
+
+Query executed:
+
+    SELECT RecordId, EmployeeName, Department, Salary
+    FROM dbo.Employees
+    WHERE Department = 'Engineering'
+    ORDER BY RecordId;
+
+    COMMIT TRANSACTION;
+
+Observed result:
+
+Three Engineering employee records are returned.
+
+Result comparison:
+
+    Session A – First read:  2 rows
+    Session B – After INSERT: 3 rows
+    Session A – Second read: 3 rows
+
+Explanation:
+
+The first SELECT returned two employees.
+
+Session B inserted and committed another employee who satisfies
+the same WHERE condition.
+
+When Session A repeats its SELECT, the newly committed employee
+appears in the result.
+
+This additional row is called a phantom row.
+
+This confirms a PHANTOM READ.
+
+Evidence:
+
+    Evidence/PhantomRead_SessionA_SecondRead.png
+
+
+B. PHANTOM READ PREVENTION
+--------------------------
+
+Isolation level:
+
+Session A: SERIALIZABLE
+Session B: READ COMMITTED
+
+SESSION A – FIRST RANGE READ
+File:
+PhantomRead/Prevention_SessionA.sql
+
+Queries executed:
+
+    USE ThinkSchoolDay9;
+    GO
+
+    SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+    GO
+
+    BEGIN TRANSACTION;
+
+    SELECT RecordId, EmployeeName, Department, Salary
+    FROM dbo.Employees
+    WHERE Department = 'Engineering'
+    ORDER BY RecordId;
+
+Observed first-read result:
+
+    RecordId  EmployeeName   Department    Salary
+    ------------------------------------------------
+    1         Amit Sharma    Engineering   60000.00
+    2         Priya Patil    Engineering   65000.00
+
+Number of rows returned: 2
+
+Explanation:
+
+SERIALIZABLE protects the range of records matching the
+Engineering department condition until Session A's transaction
+finishes.
+
+Evidence:
+
+    Evidence/PhantomRead_Prevention_SessionA_FirstRead.png
+
+SESSION B – ATTEMPTED INSERT
+File:
+PhantomRead/Prevention_SessionB.sql
+
+Queries executed:
+
+    USE ThinkSchoolDay9;
+    GO
+
+    SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+    GO
+
+    BEGIN TRANSACTION;
+
+    INSERT INTO dbo.Employees
+        (EmployeeName, Department, Salary)
+    VALUES
+        ('Karan Mehta', 'Engineering', 70000.00);
+
+    SELECT RecordId, EmployeeName, Department, Salary
+    FROM dbo.Employees
+    WHERE Department = 'Engineering'
+    ORDER BY RecordId;
+
+    COMMIT TRANSACTION;
+
+Explanation:
+
+Session B attempts to insert a new Engineering employee.
+
+The INSERT blocks because Session A's SERIALIZABLE transaction
+protects the relevant key range.
+
+The INSERT cannot complete until Session A releases its locks.
+
+Evidence:
+
+    Evidence/PhantomRead_Prevention_SessionB_InsertCommit.png
+
+SESSION A – SECOND RANGE READ
+
+Query executed:
+
+    SELECT RecordId, EmployeeName, Department, Salary
+    FROM dbo.Employees
+    WHERE Department = 'Engineering'
+    ORDER BY RecordId;
+
+Observed result:
+
+Two Engineering employee records are still returned.
+
+Explanation:
+
+Session B's INSERT has not completed yet.
+
+Therefore, Session A sees the same two rows as its first read.
+
+Session A then executes:
+
+    COMMIT TRANSACTION;
+    GO
+
+After Session A commits:
+
+- The range locks are released.
+- Session B's blocked INSERT resumes.
+- Session B completes the INSERT and COMMIT.
+- Session B can then see three Engineering employees.
+
+Evidence:
+
+    Evidence/PhantomRead_Prevention_SessionA_SecondRead.png
+
+Conclusion:
+
+SERIALIZABLE prevents phantom reads by protecting the range
+of rows matching the query predicate for the duration of the
+transaction.
+
+----------------------------------------------------------
+6. FINAL ISOLATION LEVEL COMPARISON
+----------------------------------------------------------
+
+The experiments demonstrated the following behavior:
+
+    Isolation Level     Dirty Read    Non-Repeatable    Phantom
+    -------------------------------------------------------------
+    READ UNCOMMITTED    Possible      Possible          Possible
+    READ COMMITTED      Prevented     Possible          Possible
+    REPEATABLE READ     Prevented     Prevented         Possible
+    SERIALIZABLE        Prevented     Prevented         Prevented
+
+Lowest isolation level that prevents each anomaly:
+
+    Dirty Read:
+    READ COMMITTED
+
+    Non-Repeatable Read:
+    REPEATABLE READ
+
+    Phantom Read:
+    SERIALIZABLE
+
+Explanation:
+
+1. READ COMMITTED prevents dirty reads by preventing access
+   to uncommitted data.
+
+2. REPEATABLE READ retains locks on rows already read so that
+   another transaction cannot update or delete those rows
+   before the transaction completes.
+
+3. SERIALIZABLE additionally protects key ranges, preventing
+   another transaction from inserting rows that satisfy an
+   existing range query.
+
+----------------------------------------------------------
+7. COMPLETE EVIDENCE FILE LIST
+----------------------------------------------------------
+
+All 17 screenshots are stored under:
+
+Day9/IsolationLevelsReadAnomalies/Evidence/
+
+DIRTY READ – REPRODUCTION AND PREVENTION
+
+1. Evidence/DirtyRead_SessionA.png
+   Shows Session A's uncommitted salary update to 80000.00.
+
+2. Evidence/DirtyRead_SessionB.png
+   Shows Session B reading 80000.00 under READ UNCOMMITTED.
+
+3. Evidence/DirtyRead_AfterRollback.png
+   Shows the salary returning to 60000.00 after ROLLBACK.
+
+4. Evidence/DirtyRead_Prevention_SessionA.png
+   Shows Session A's update under READ COMMITTED.
+
+5. Evidence/DirtyRead_Prevention_SessionB.png
+   Shows Session B waiting for Session A and reading 60000.00
+   after the rollback.
+
+NON-REPEATABLE READ – REPRODUCTION AND PREVENTION
+
+6. Evidence/NonRepeatableRead_SessionA_FirstRead.png
+   Shows the first salary read of 60000.00.
+
+7. Evidence/NonRepeatableRead_SessionB_UpdateCommit.png
+   Shows Session B updating the salary to 75000.00 and committing.
+
+8. Evidence/NonRepeatableRead_SessionA_SecondRead.png
+   Shows Session A reading 75000.00 on its second read.
+
+9. Evidence/NonRepeatableRead_Prevention_SessionA_FirstRead.png
+   Shows the first read under REPEATABLE READ returning 60000.00.
+
+10. Evidence/NonRepeatableRead_Prevention_SessionB_UpdateCommit.png
+    Shows Session B's UPDATE waiting while Session A holds the
+    shared lock.
+
+11. Evidence/NonRepeatableRead_Prevention_SessionA_SecondRead.png
+    Shows Session A reading 60000.00 again before committing.
+
+PHANTOM READ – REPRODUCTION AND PREVENTION
+
+12. Evidence/PhantomRead_SessionA_FirstRead.png
+    Shows the first Engineering query returning two employees.
+
+13. Evidence/PhantomRead_SessionB_InsertCommit.png
+    Shows Session B inserting Karan Mehta and returning three
+    Engineering employees.
+
+14. Evidence/PhantomRead_SessionA_SecondRead.png
+    Shows Session A's second query returning three employees.
+
+15. Evidence/PhantomRead_Prevention_SessionA_FirstRead.png
+    Shows the first SERIALIZABLE range query returning two rows.
+
+16. Evidence/PhantomRead_Prevention_SessionB_InsertCommit.png
+    Shows Session B's blocked INSERT completing after Session A
+    commits.
+
+17. Evidence/PhantomRead_Prevention_SessionA_SecondRead.png
+    Shows Session A's second range query still returning two rows
+    before its transaction commits.
+
+Total evidence screenshots: 17
+
+----------------------------------------------------------
+8. FINAL CONCLUSION
+----------------------------------------------------------
+
+All three read anomalies were reproduced using two concurrent
+SSMS sessions.
+
+The corresponding prevention experiments demonstrated the
+appropriate SQL Server isolation levels:
+
+- Dirty Read: READ COMMITTED
+- Non-Repeatable Read: REPEATABLE READ
+- Phantom Read: SERIALIZABLE
+
+The task includes:
+
+- Database setup script.
+- Sixteen session-specific SQL scripts.
+- Reproduction and prevention experiments.
+- Results documentation.
+- Seventeen screenshots as evidence.
+- Cleanup and final database verification.
+
+The experiments demonstrate how transaction isolation levels
+help maintain data consistency when multiple transactions
+access the same database concurrently.
+
+==========================================================
+9. GIT AND PULL REQUEST DETAILS
+==========================================================
+
+Repository:
+ThinkSchool
+
+Remote:
+thinkbridge
+
+Remote repository:
+https://github.com/thinkbridge-rnd/ThinkSchool--Dhananjay-Kale
+
+Task:
+Day 9 – Isolation Levels and Read Anomalies
+
+Feature branch:
+day9-isolation-levels-read-anomalies
+
+Target branch:
+practice
+
+PR title: Day 9: Demonstrate SQL Server Isolation Levels and Read Anomalies
+
