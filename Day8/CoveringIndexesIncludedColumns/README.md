@@ -1,152 +1,205 @@
-# Day 8 — Covering Indexes + Included Columns
+# Day 8 — Covering Indexes and Included Columns
 
-## 1. Assignment Objective
+## Objective
 
-The objective of this exercise was to understand how a covering index improves query performance by eliminating Key Lookups.
+The objective of this task was to understand how a covering non-clustered index with included columns can help SQL Server retrieve the required columns without performing a Key Lookup.
 
-I started with a query that used an existing non-clustered index but performed a Key Lookup to retrieve the remaining required columns. I then created a covering index using the `INCLUDE` clause and compared the actual execution plans and logical reads.
+I used an existing `CustomerId` non-clustered index, compared the execution plan, created a covering index using the `INCLUDE` clause, and analyzed its storage requirements, usage, and write-side maintenance impact.
 
-**Database:** `ThinkSchoolDay8`
+## 1. Baseline Query — Before Covering Index
 
-**Table:** `dbo.SalesRecords`
-
-**Total Records:** 100,000
-
-## 2. Understanding Covering Indexes
-
-A covering index is a non-clustered index that contains all the columns required by a particular query.
-
-When an existing non-clustered index does not contain all the requested columns, SQL Server may perform a Key Lookup to retrieve the missing columns from the clustered index.
-
-Using the `INCLUDE` clause, additional columns can be stored in the non-clustered index. This allows SQL Server to retrieve the required data directly from the index and avoid the Key Lookup.
-
-## 3. Before — Existing Index and Key Lookup
-
-**Query:**
+The baseline query retrieves only the six columns required by the application. It does not use `SELECT *`.
 
 ```sql
-SELECT *
+SELECT
+    CustomerId,
+    OrderDate,
+    ProductName,
+    Amount,
+    City,
+    Status
 FROM dbo.SalesRecords
 WHERE CustomerId = 424;
 ```
 
-**Existing Index:**
+**Observed results:**
 
-`IX_SalesRecords_CustomerId`
+- Rows returned: 100
+- Scan count: 1
+- Logical reads: 4
+- Physical reads: 2
+- Read-ahead reads: 1
+- CPU time: 0 ms
+- Elapsed time: 73 ms
 
-**Execution Plan Observed:**
-- Index Seek
-- Key Lookup
-- Nested Loops
+The initial execution plan and query were examined to identify the Key Lookup operation.
 
-**Statistics:**
-- Scan Count: 1
-- Logical Reads: 317
+## 2. Creating the Covering Index
 
-SQL Server used the existing non-clustered index to locate matching records but performed Key Lookups to retrieve the remaining columns.
-
-## 4. Covering Index Implementation
-
-Created a new non-clustered index with included columns:
+I created a non-clustered index on `CustomerId` and included the other columns required by the query.
 
 ```sql
 CREATE NONCLUSTERED INDEX
     IX_SalesRecords_CustomerId_Covering
 ON dbo.SalesRecords (CustomerId)
-INCLUDE (OrderDate, ProductName, Amount, City, Status);
+INCLUDE
+(
+    OrderDate,
+    ProductName,
+    Amount,
+    City,
+    Status
+);
 ```
 
-`CustomerId` is the index key, while the other required columns are included in the index. The clustered key `RecordId` is already carried by the non-clustered index.
+The included columns are stored at the leaf level of the non-clustered index. This allows SQL Server to retrieve the selected columns from the index without needing to look them up separately in the base table.
 
-## 5. After — Covering Index
+## 3. Verifying the Index Columns
 
-Executed the same query again:
+I used SQL Server system catalog views to verify the index key and included columns.
+
+The verification query checks:
+
+- `KeyOrdinal`: identifies the index key column.
+- `IsIncludedColumn`: identifies columns added through the `INCLUDE` clause.
+
+This confirms that `CustomerId` is the key column and the remaining five selected columns are included columns.
+
+## 4. Query Results — After Covering Index
+
+I executed the same query again after creating the covering index.
+
+**Observed results:**
+
+- Rows returned: 100
+- Scan count: 1
+- Logical reads: 4
+- Physical reads: 0
+- Read-ahead reads: 0
+- CPU time: 0 ms
+- Elapsed time: 56 ms
+
+The actual execution plan was examined to check whether SQL Server used the covering index without a Key Lookup.
+
+## 5. Before and After Comparison
+
+| Metric | Before | After |
+|---|---:|---:|
+| Rows returned | 100 | 100 |
+| Scan count | 1 | 1 |
+| Logical reads | 4 | 4 |
+| Physical reads | 2 | 0 |
+| Read-ahead reads | 1 | 0 |
+| CPU time | 0 ms | 0 ms |
+| Elapsed time | 73 ms | 56 ms |
+
+**Important observation:**
+
+Logical reads remained the same in these individual executions. The physical reads and elapsed time also depend on buffer-cache state and execution conditions. Therefore, these measurements do not establish a repeatable logical-read or elapsed-time reduction.
+
+The primary objective is to verify the execution plan and understand how the covering index can avoid the Key Lookup.
+
+## 6. Index Storage Analysis
+
+I queried SQL Server's index-related DMVs to compare the storage used by the original and covering indexes.
+
+| Index | Reserved Pages | Reserved Size | Used Pages | Used Size |
+|---|---:|---:|---:|---:|
+| Original CustomerId index | 273 | 2.13 MB | 189 | 1.48 MB |
+| Covering CustomerId index | 969 | 7.57 MB | 891 | 6.96 MB |
+
+**Additional storage:**
+
+- Additional reserved storage: approximately 5.44 MB.
+- Additional used storage: approximately 5.48 MB.
+- The covering index uses approximately 3.56 times the reserved storage of the original index.
+
+This demonstrates the storage trade-off of adding included columns.
+
+## 7. Index Usage and Redundancy Analysis
+
+I inspected the index usage statistics for both indexes.
+
+| Index | User Seeks | User Scans | User Lookups | User Updates |
+|---|---:|---:|---:|---:|
+| Original CustomerId index | 4 | 0 | 0 | 0 |
+| Covering CustomerId index | 1 | 0 | 0 | 0 |
+
+Both indexes have recorded usage.
+
+I retained the original index because it is narrower and may still be useful for queries that need only `CustomerId` or fewer columns.
+
+The available usage counters represent recorded activity since the relevant SQL Server statistics were reset or the service restarted. They are not sufficient by themselves to conclude that the original index is redundant.
+
+## 8. Write-Side Maintenance Analysis
+
+I tested the impact of updating the `Amount` column with and without the covering index.
+
+The test updated the 100 rows matching `CustomerId = 424`. Both tests were executed inside transactions and rolled back to preserve the original data.
+
+**Update query:**
 
 ```sql
-SELECT *
-FROM dbo.SalesRecords
+UPDATE dbo.SalesRecords
+SET Amount = Amount + 0.01
 WHERE CustomerId = 424;
 ```
 
-**Execution Plan Observed:**
-- Index Seek using the covering index.
-- Key Lookup eliminated.
+### With covering index
 
-**Statistics:**
-- Scan Count: 1
-- Logical Reads: 4
+- Rows affected: 100
+- Logical reads: 1148
+- Physical reads: 103
+- Read-ahead reads: 53
+- CPU time: 125 ms
+- Elapsed time: 18663 ms
+- Transaction: Rolled back
 
-SQL Server retrieved the required columns directly from the covering index without performing an additional Key Lookup.
+### Without covering index
 
-## 6. Performance Comparison
+- Rows affected: 100
+- Logical reads: 917
+- Physical reads: 0
+- Read-ahead reads: 0
+- CPU time: 0 ms
+- Elapsed time: 17 ms
+- Transaction: Rolled back
 
-| Measurement | Before | After |
-|---|---:|---:|
-| Logical Reads | 317 | 4 |
-| Scan Count | 1 | 1 |
-| Key Lookup | Present | Eliminated |
+**Observation:**
 
-**Logical Reads Saved:** 313
+Because `Amount` is an included column, updating it requires SQL Server to maintain the covering index.
 
-**Logical Reads Reduction:** 98.74%
+The run with the covering index recorded 231 additional logical reads. However, the physical-read and elapsed-time conditions differed significantly, so the timings should not be treated as a controlled measurement of the index's write overhead.
 
-Calculation:
+The test demonstrates the additional index-maintenance consideration when included columns are updated.
 
-`(317 - 4) / 317 × 100 = 98.74%`
+## 9. Evidence
 
-The experiment demonstrated a significant reduction in logical reads after creating the covering index.
+The `Evidence` folder contains the screenshots and output files used for this analysis.
 
-## 7. Evidence Screenshots
-
-All execution-plan and logical-read screenshots are available in the `Evidence` folder.
-
-| Screenshot | Description |
+| File | Description |
 |---|---|
-| `Before_KeyLookup_Plan.png` | Actual execution plan showing the Key Lookup. |
-| `Before_LogicalReads.png` | Messages output showing 317 logical reads. |
-| `After_CoveringIndex_Plan.png` | Actual execution plan showing the Key Lookup eliminated. |
-| `After_LogicalReads.png` | Messages output showing 4 logical reads. |
+| `Before_CoveringIndex_Plan.png` | Actual execution plan before creating the covering index. |
+| `After_CoveringIndex_Plan.png` | Actual execution plan after creating the covering index. |
+| `Before_LogicalReads.png` | Messages output for the baseline query. |
+| `After_LogicalReads.png` | Messages output for the query after creating the covering index. |
+| `WriteMaintenance_WithCoveringIndex.txt` | Write-maintenance test results with the covering index. |
+| `WriteMaintenance_WithoutCoveringIndex.txt` | Write-maintenance test results without the covering index. |
 
-## 8. Folder and File Structure
+## 10. Conclusion
 
-```text
-Day8/
-└── CoveringIndexesIncludedColumns/
-    ├── CoveringIndex.sql
-    ├── Results.txt
-    ├── README.md
-    └── Evidence/
-        ├── Before_KeyLookup_Plan.png
-        ├── Before_LogicalReads.png
-        ├── After_CoveringIndex_Plan.png
-        └── After_LogicalReads.png
-```
+This task helped me understand how covering indexes and included columns work in SQL Server.
 
-### File Descriptions
+I used explicit column selection, created a covering non-clustered index, verified its key and included columns, and examined the actual execution plans.
 
-- **CoveringIndex.sql:** Contains the baseline query, covering index creation statement, and after query.
-- **Results.txt:** Records the before-and-after execution-plan observations and logical-read comparison.
-- **README.md:** Explains the assignment objective, implementation, findings, evidence, and conclusion.
-- **Evidence/:** Contains screenshots proving the before-and-after execution plans and logical reads.
+I also evaluated the storage cost, index usage, possible redundancy of the original index, and write-side maintenance impact.
 
-## 9. Conclusion
+The key learning is that covering indexes can help avoid Key Lookups, but they introduce additional storage and maintenance costs. Index design should therefore consider both read and write workloads rather than focusing only on query performance.
 
-By creating a covering non-clustered index with included columns, I eliminated the Key Lookup from the execution plan and reduced logical reads from 317 to 4.
+## Git and Pull Request Details
 
-This exercise demonstrated how an appropriately designed covering index can improve query performance and reduce additional data-access operations.
-
-## 10. Git and Pull Request Details
-
-**Assignment:** Day 8 — Covering Indexes + Included Columns
-
-**Branch Name:** `day8-covering-indexes-included-columns`
-
-**Target Branch:** `practice`
-
-**Repository:** `thinkbridge-rnd/ThinkSchool--Dhananjay-Kale`
-
-**PR Title:** Day 8: Covering Indexes and Included Columns
-
-**PR Link:** To be added after creating the pull request.
-
-**Status:** Implementation and evidence preparation completed; pending final review and PR submission.
+- **Repository:** `thinkbridge-rnd/ThinkSchool--Dhananjay-Kale`
+- **Task folder:** `Day8/CoveringIndexesIncludedColumns/`
+- **Branch:** `day8-covering-indexes-review-improvements`
+- **Target branch:** `practice`
+- **PR title:** `Day 8: Covering Indexes and Included Columns — Mentor Feedback Improvements`
